@@ -61,7 +61,6 @@
 using namespace OpenSim;
 using namespace std;
 
-
 //_____________________________________________________________________________
 /**
  * The purpose of this routine is to register all class types exported by
