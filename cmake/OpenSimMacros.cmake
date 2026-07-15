@@ -203,7 +203,8 @@ function(OpenSimAddLibrary)
     # These next few lines are the most important:
 
     # Create the library using the provided source and include files.
-    add_library(${OSIMADDLIB_LIBRARY_NAME} SHARED
+    # No explicit SHARED/STATIC keyword -- respects BUILD_SHARED_LIBS.
+    add_library(${OSIMADDLIB_LIBRARY_NAME}
         ${OSIMADDLIB_SOURCES} ${OSIMADDLIB_INCLUDES})
 
     target_include_directories(${OSIMADDLIB_LIBRARY_NAME} 
@@ -227,16 +228,47 @@ function(OpenSimAddLibrary)
         )
     endif()
 
-    # This is for exporting classes on Windows.
+    # Set DLL export/import defines based on actual target type so that
+    # both shared and static builds work without manual preprocessor flags.
     if(OSIMADDLIB_VENDORLIB)
         set(OSIMADDLIB_FOLDER "Vendor Libraries")
+        # Vendor libs keep DEFINE_SYMBOL for the conventional dllexport path.
+        set_target_properties(${OSIMADDLIB_LIBRARY_NAME} PROPERTIES
+            DEFINE_SYMBOL OSIM${OSIMADDLIB_UKIT}_EXPORTS
+            FOLDER "${OSIMADDLIB_FOLDER}"
+        )
     else()
         set(OSIMADDLIB_FOLDER "Libraries")
+        set_target_properties(${OSIMADDLIB_LIBRARY_NAME} PROPERTIES
+            FOLDER "${OSIMADDLIB_FOLDER}"
+        )
+        # SHARED build: define the _EXPORTS symbol only while building this
+        # target (PRIVATE), so its classes are annotated __declspec(dllexport).
+        # STATIC build: propagate _TYPE_STATIC to all consumers (PUBLIC) so
+        # they suppress __declspec(dllimport) in the API headers.
+        # Note: PUBLIC expressions are evaluated in the consuming target's
+        # context, so the library name must be referenced explicitly to test
+        # *this* target's type rather than the consumer's type.
+        target_compile_definitions(${OSIMADDLIB_LIBRARY_NAME}
+            PRIVATE
+                $<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>:OSIM${OSIMADDLIB_UKIT}_EXPORTS>
+            PUBLIC
+                $<$<STREQUAL:$<TARGET_PROPERTY:${OSIMADDLIB_LIBRARY_NAME},TYPE>,STATIC_LIBRARY>:OPENSIM_${OSIMADDLIB_UKIT}_TYPE_STATIC>
+        )
+        # Static builds: the linker only pulls in object files that satisfy
+        # unresolved symbol references. RegisterTypes_*.cpp TUs contain only
+        # global constructor objects (e.g. osimSimulationInstantiator) with no
+        # externally-referenced symbols, so the linker silently omits them and
+        # type registration never runs. Whole-archive forces all object files in
+        # the library to be included, ensuring those constructors execute.
+        # The condition mirrors the one above: use the library's own TYPE so
+        # shared builds are unaffected.
+        target_link_options(${OSIMADDLIB_LIBRARY_NAME} INTERFACE
+            $<$<AND:$<STREQUAL:$<TARGET_PROPERTY:${OSIMADDLIB_LIBRARY_NAME},TYPE>,STATIC_LIBRARY>,$<PLATFORM_ID:Windows>>:/WHOLEARCHIVE:$<TARGET_FILE:${OSIMADDLIB_LIBRARY_NAME}>>
+            $<$<AND:$<STREQUAL:$<TARGET_PROPERTY:${OSIMADDLIB_LIBRARY_NAME},TYPE>,STATIC_LIBRARY>,$<PLATFORM_ID:Darwin>>:LINKER:-force_load,$<TARGET_FILE:${OSIMADDLIB_LIBRARY_NAME}>>
+            $<$<AND:$<STREQUAL:$<TARGET_PROPERTY:${OSIMADDLIB_LIBRARY_NAME},TYPE>,STATIC_LIBRARY>,$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Darwin>>>>:LINKER:--whole-archive,$<TARGET_FILE:${OSIMADDLIB_LIBRARY_NAME}>,--no-whole-archive>
+        )
     endif()
-    set_target_properties(${OSIMADDLIB_LIBRARY_NAME} PROPERTIES
-       DEFINE_SYMBOL OSIM${OSIMADDLIB_UKIT}_EXPORTS
-       FOLDER "${OSIMADDLIB_FOLDER}" # For Visual Studio.
-    )
 
     # Install.
     # --------
